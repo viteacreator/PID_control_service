@@ -2,9 +2,12 @@
 #include <stdlib.h>
 
 #include "pico/stdlib.h"
+#include "pico/multicore.h"
 
 #include "analysis_worker.h"
 #include "comm_external.h"
+
+enum { ACQ_FAIL_MAX = 10 };
 
 static float randf(float min, float max) {
     return min + (max - min) * ((float)rand() / (float)RAND_MAX);
@@ -375,6 +378,17 @@ void analysis_worker_init(void) {
     srand(1);
 }
 
+static void core1_main(void) {
+    while (true) {
+        analysis_worker_tick();
+        sleep_ms(5);
+    }
+}
+
+void analysis_worker_start(void) {
+    multicore_launch_core1(core1_main);
+}
+
 void analysis_worker_tick(void) {
     uint64_t now_us = time_us_64();
     int do_acq = 0;
@@ -435,6 +449,8 @@ void analysis_worker_tick(void) {
         comm_sample_t sample;
         if (comm_get_sample(&sample)) {
             critical_section_enter_blocking(&g_sim.lock);
+            g_sim.acq.fail_count = 0;
+            g_sim.error = ERR_NONE;
             int idx = g_sim.acq.sample_count;
             if (idx < MAX_SAMPLES) {
                 g_sim.acq.t[idx] = (float)idx * (period_ms / 1000.0f);
@@ -448,6 +464,15 @@ void analysis_worker_tick(void) {
             if (g_sim.acq.sample_count >= g_sim.acq.target_count) {
                 g_sim.acq.running = 0;
                 g_sim.phase = PHASE_ACQ_DONE;
+            }
+            critical_section_exit(&g_sim.lock);
+        } else {
+            critical_section_enter_blocking(&g_sim.lock);
+            g_sim.acq.fail_count++;
+            if (g_sim.acq.fail_count >= ACQ_FAIL_MAX) {
+                g_sim.acq.running = 0;
+                g_sim.phase = PHASE_ERROR;
+                g_sim.error = ERR_ACQ_TIMEOUT;
             }
             critical_section_exit(&g_sim.lock);
         }
@@ -557,6 +582,8 @@ int analysis_start_acquisition(int target_count, int period_ms) {
     g_sim.acq.sample_count = 0;
     g_sim.acq.period_ms = period_ms;
     g_sim.acq.next_sample_us = time_us_64();
+    g_sim.acq.fail_count = 0;
+    g_sim.error = ERR_NONE;
     g_sim.ident.running = 0;
     g_sim.ident.done = 0;
     g_sim.tune.running = 0;
@@ -577,11 +604,13 @@ void analysis_reset_acquisition(void) {
     critical_section_enter_blocking(&g_sim.lock);
     g_sim.acq.running = 0;
     g_sim.acq.sample_count = 0;
+    g_sim.acq.fail_count = 0;
     g_sim.ident.running = 0;
     g_sim.ident.done = 0;
     g_sim.tune.running = 0;
     g_sim.tune.done = 0;
     g_sim.phase = PHASE_IDLE;
+    g_sim.error = ERR_NONE;
     critical_section_exit(&g_sim.lock);
 }
 

@@ -33,12 +33,14 @@ void sim_state_init(void) {
     g_sim.rt.output = 25.0f;
     g_sim.reset_requested = 0;
     g_sim.phase = PHASE_IDLE;
+    g_sim.error = ERR_NONE;
     g_sim.pid_old_valid = 0;
     g_sim.acq.running = 0;
     g_sim.acq.target_count = 100;
     g_sim.acq.sample_count = 0;
     g_sim.acq.period_ms = 200;
     g_sim.acq.next_sample_us = 0;
+    g_sim.acq.fail_count = 0;
     g_sim.ident.running = 0;
     g_sim.ident.done = 0;
     g_sim.ident.input = INPUT_SIGNAL_R;

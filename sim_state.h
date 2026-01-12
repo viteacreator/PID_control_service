@@ -53,8 +53,14 @@ typedef enum {
     PHASE_IDENT_RUNNING = 3,
     PHASE_IDENT_DONE = 4,
     PHASE_TUNE_RUNNING = 5,
-    PHASE_TUNE_DONE = 6
+    PHASE_TUNE_DONE = 6,
+    PHASE_ERROR = 7
 } process_phase_t;
+
+typedef enum {
+    ERR_NONE = 0,
+    ERR_ACQ_TIMEOUT = 1
+} error_code_t;
 
 typedef enum {
     INPUT_SIGNAL_R = 0,
@@ -85,6 +91,7 @@ typedef struct {
     int sample_count;
     int period_ms;
     uint64_t next_sample_us;
+    int fail_count;
     float t[MAX_SAMPLES];
     float r[MAX_SAMPLES];
     float mr[MAX_SAMPLES];
@@ -137,6 +144,7 @@ typedef struct {
     sim_runtime_t rt; // real-time simulation data
     int reset_requested; // flag: reset requested by external controller
     process_phase_t phase;
+    error_code_t error;
     pid_params_t pid_old;
     int pid_old_valid;
     acq_state_t acq;

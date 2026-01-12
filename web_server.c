@@ -114,7 +114,15 @@ static const char *phase_name(process_phase_t phase) {
         case PHASE_IDENT_DONE: return "ident_done";
         case PHASE_TUNE_RUNNING: return "tune_running";
         case PHASE_TUNE_DONE: return "tune_done";
+        case PHASE_ERROR: return "error";
         default: return "idle";
+    }
+}
+
+static const char *error_name(error_code_t err) {
+    switch (err) {
+        case ERR_ACQ_TIMEOUT: return "acq_timeout";
+        default: return "none";
     }
 }
 
@@ -133,7 +141,9 @@ static void build_state_json(char *out, size_t out_len) {
         "\"acq_target\":%d,"
         "\"acq_period_ms\":%d,"
         "\"ident_done\":%d,"
-        "\"tune_done\":%d"
+        "\"tune_done\":%d,"
+        "\"error\":\"%s\","
+        "\"error_code\":%d"
         "}",
         phase_name(snap.phase),
         snap.acq.running,
@@ -141,7 +151,9 @@ static void build_state_json(char *out, size_t out_len) {
         snap.acq.target_count,
         snap.acq.period_ms,
         snap.ident.done,
-        snap.tune.done);
+        snap.tune.done,
+        error_name(snap.error),
+        (int)snap.error);
 }
 
 static void build_config_json(char *out, size_t out_len, int ok) {

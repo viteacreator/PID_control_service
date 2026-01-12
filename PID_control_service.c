@@ -39,6 +39,7 @@ int main(void) {
     LOGF("HTTP server started\n");
 
     analysis_worker_init();
+    analysis_worker_start();
 
     absolute_time_t next_blink = make_timeout_time_ms(200);
     bool led_state = false;
@@ -60,7 +61,6 @@ int main(void) {
             cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, led_manual ? 1 : 0);
         }
 
-        analysis_worker_tick();
         sleep_ms(10);
     }
 }

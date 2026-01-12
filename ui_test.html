@@ -160,7 +160,7 @@
           <button id="btn_acq_stop">Stop</button>
           <button id="btn_acq_reset">Reset data</button>
         </div>
-        <div class="status-line">Status: <span id="acq_status">IDLE</span> | Samples: <span id="acq_count">0</span></div>
+        <div class="status-line">Status: <span id="acq_status">IDLE</span> | Samples: <span id="acq_count">0</span> | Error: <span id="acq_error">none</span></div>
 
         <div class="section-title">Configuration read/write</div>
         <div class="controls">
@@ -190,6 +190,7 @@
           <button id="btn_write_cfg">Write config</button>
           <button id="btn_cache_pid">Cache PID baseline</button>
         </div>
+        <div class="status-line">Config status: <span id="cfg_status">OK</span></div>
         <div class="status-line">Baseline PID: <span id="pid_baseline">none</span></div>
 
         <div class="section-title">Plot visibility</div>
@@ -351,6 +352,7 @@
 
       function updateConfigUI(data) {
         if (!data) return;
+        q('cfg_status').textContent = data.ok ? 'OK' : 'ERROR';
         q('cfg_ref').value = data.r.toFixed(3);
         q('cfg_master').value = data.mr.toFixed(3);
         q('cfg_sw1').checked = !!data.sw1;
@@ -621,6 +623,7 @@
         q('acq_count').textContent = data.acq_count;
         var phase = data.phase || 'idle';
         q('acq_status').textContent = phase.toUpperCase();
+        q('acq_error').textContent = data.error || 'none';
         if (data.acq_running || phase === 'acq_done') {
           refreshAcqData();
         }
