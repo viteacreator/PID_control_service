@@ -12,7 +12,9 @@ enum { ACQ_FAIL_MAX = 10 };
 static float randf(float min, float max) {
     return min + (max - min) * ((float)rand() / (float)RAND_MAX);
 }
-
+/**
+ * Compute Mean Squared Error between two signals
+ */
 static float compute_mse(const float *y, const float *yhat, int n) {
     if (n <= 0) return 0.0f;
     float sum = 0.0f;
@@ -23,6 +25,9 @@ static float compute_mse(const float *y, const float *yhat, int n) {
     return sum / (float)n;
 }
 
+/**
+ * Simulate first-order system: y[k] = a*y[k-1] + b*u[k-1]
+ */
 static void simulate_first_order(const float *u, int n, float a, float b, float y0, float *yhat) {
     if (n <= 0) return;
     yhat[0] = y0;
@@ -31,6 +36,9 @@ static void simulate_first_order(const float *u, int n, float a, float b, float 
     }
 }
 
+/**
+ * Fit first-order system to input-output data using least squares
+ */
 static int fit_first_order(const float *u, const float *y, int n, float ts,
                            float *a, float *b, float *gain, float *tau, float *mse,
                            float *yhat) {
@@ -59,6 +67,9 @@ static int fit_first_order(const float *u, const float *y, int n, float ts,
     return 1;
 }
 
+/**
+ * Solve 4x4 linear system m * x = v using Gaussian elimination
+ */
 static int solve_4x4(float m[4][4], float v[4], float out[4]) {
     float a[4][4];
     float b[4];
@@ -98,6 +109,9 @@ static int solve_4x4(float m[4][4], float v[4], float out[4]) {
     return 1;
 }
 
+/**
+ * Simulate second-order system: y[k] = a1*y[k-1] + a2*y[k-2] + b1*u[k-1] + b2*u[k-2]
+ */
 static void simulate_second_order(const float *u, int n, float a1, float a2, float b1, float b2,
                                   float y0, float y1, float *yhat) {
     if (n <= 0) return;
@@ -108,6 +122,9 @@ static void simulate_second_order(const float *u, int n, float a1, float a2, flo
     }
 }
 
+/**
+ * Fit second-order system to input-output data using least squares
+ */
 static int fit_second_order(const float *u, const float *y, int n,
                             float *a1, float *a2, float *b1, float *b2,
                             float *gain, float *mse, float *yhat) {
@@ -142,6 +159,9 @@ static int fit_second_order(const float *u, const float *y, int n,
     return 1;
 }
 
+/**
+ * Simulate first-order plus dead time (FOPDT) system
+ */
 static void simulate_fopdt(const float *u, int n, float gain, float tau, int delay_samples,
                            float y0, float ts, float *yhat) {
     float y_prev = y0;
@@ -161,6 +181,9 @@ static void simulate_fopdt(const float *u, int n, float gain, float tau, int del
     }
 }
 
+/**
+ * Estimate initial gain from input-output data
+ */
 static float estimate_gain(const float *u, const float *y, int n) {
     int span = (int)(0.1f * n);
     if (span < 1) span = 1;
@@ -177,6 +200,9 @@ static float estimate_gain(const float *u, const float *y, int n) {
     return (y1 - y0) / du;
 }
 
+/**
+ * Fit first-order plus dead time (FOPDT) system to input-output data
+ */
 static int fit_advanced(const float *u, const float *y, int n, float ts,
                         float *gain, float *tau, float *delay_s, float *mse, float *yhat) {
     if (n < 5) return 0;
@@ -222,6 +248,9 @@ static int fit_advanced(const float *u, const float *y, int n, float ts,
     return 1;
 }
 
+/**
+ * Estimate FOPDT parameters from step response
+ */
 static void estimate_fopdt_from_response(const float *y, int n, float ts,
                                          float *gain, float *tau, float *delay) {
     if (n < 5) {
@@ -254,6 +283,7 @@ static void estimate_fopdt_from_response(const float *y, int n, float ts,
     *tau = fmaxf(ts, (tau_idx - delay_idx) * ts);
     *gain = g;
 }
+
 
 static void simulate_closed_loop(model_type_t type, const ident_state_t *ident,
                                  const pid_params_t *pid, float ts, float *y_out) {
@@ -321,6 +351,9 @@ static void simulate_closed_loop(model_type_t type, const ident_state_t *ident,
     }
 }
 
+/**
+ * Compute PID cost as MSE + overshoot penalty
+ */
 static float pid_cost(model_type_t type, const ident_state_t *ident, const pid_params_t *pid, float ts) {
     float response[TUNE_RESPONSE_LEN] = {0};
     simulate_closed_loop(type, ident, pid, ts, response);
@@ -344,6 +377,9 @@ static void tune_zn(float gain, float tau, float delay, float ts, pid_params_t *
     out->kd = kp * td;
 }
 
+/**
+ * Compute PID parameters using Smith-McMillan method
+ */
 static void tune_sm(float gain, float tau, float delay, float ts, pid_params_t *out) {
     if (fabsf(gain) < 1e-6f) gain = 1.0f;
     float d = fmaxf(delay, ts);
@@ -356,6 +392,9 @@ static void tune_sm(float gain, float tau, float delay, float ts, pid_params_t *
     out->kd = kp * td;
 }
 
+/**
+ * Tune PID parameters using random search heuristic
+ */
 static void tune_heuristic(model_type_t type, const ident_state_t *ident,
                            const pid_params_t *base, float ts, pid_params_t *out) {
     pid_params_t best = *base;
