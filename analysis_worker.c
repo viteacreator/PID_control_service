@@ -7,8 +7,11 @@
 #include "analysis_worker.h"
 #include "comm_external.h"
 
-enum { ACQ_FAIL_MAX = 10 };
+enum { ACQ_FAIL_MAX = 10 }; // Max consecutive acquisition failures
 
+/**
+ * Generate random float in [min, max]
+ */
 static float randf(float min, float max) {
     return min + (max - min) * ((float)rand() / (float)RAND_MAX);
 }
@@ -284,7 +287,9 @@ static void estimate_fopdt_from_response(const float *y, int n, float ts,
     *gain = g;
 }
 
-
+/**
+ * Simulate closed-loop system with PID controller
+ */
 static void simulate_closed_loop(model_type_t type, const ident_state_t *ident,
                                  const pid_params_t *pid, float ts, float *y_out) {
     float integral = 0.0f;
@@ -366,6 +371,9 @@ static float pid_cost(model_type_t type, const ident_state_t *ident, const pid_p
     return cost;
 }
 
+/**
+ * Compute PID parameters using Ziegler-Nichols method
+ */
 static void tune_zn(float gain, float tau, float delay, float ts, pid_params_t *out) {
     if (fabsf(gain) < 1e-6f) gain = 1.0f;
     float d = fmaxf(delay, ts);
@@ -412,11 +420,16 @@ static void tune_heuristic(model_type_t type, const ident_state_t *ident,
     }
     *out = best;
 }
-
+/**
+ * Initialize analysis worker
+ */
 void analysis_worker_init(void) {
     srand(1);
 }
 
+/**
+ * Core 1 main loop
+ */
 static void core1_main(void) {
     while (true) {
         analysis_worker_tick();
@@ -424,10 +437,16 @@ static void core1_main(void) {
     }
 }
 
+/**
+ * Start analysis worker on core 1
+ */
 void analysis_worker_start(void) {
     multicore_launch_core1(core1_main);
 }
 
+/**
+ * Main analysis worker tick function
+ */
 void analysis_worker_tick(void) {
     uint64_t now_us = time_us_64();
     int do_acq = 0;
@@ -610,6 +629,9 @@ void analysis_worker_tick(void) {
     }
 }
 
+/**
+ * Start data acquisition with specified sample count and period
+ */
 int analysis_start_acquisition(int target_count, int period_ms) {
     if (target_count < 10) target_count = 10;
     if (target_count > MAX_SAMPLES) target_count = MAX_SAMPLES;
@@ -632,6 +654,9 @@ int analysis_start_acquisition(int target_count, int period_ms) {
     return 1;
 }
 
+/**
+ * Stop ongoing acquisition
+ */
 void analysis_stop_acquisition(void) {
     critical_section_enter_blocking(&g_sim.lock);
     g_sim.acq.running = 0;
@@ -639,6 +664,9 @@ void analysis_stop_acquisition(void) {
     critical_section_exit(&g_sim.lock);
 }
 
+/**
+ * Reset acquisition, identification, and tuning state
+ */
 void analysis_reset_acquisition(void) {
     critical_section_enter_blocking(&g_sim.lock);
     g_sim.acq.running = 0;
@@ -653,6 +681,9 @@ void analysis_reset_acquisition(void) {
     critical_section_exit(&g_sim.lock);
 }
 
+/**
+ * Start system identification with specified input signal
+ */
 int analysis_start_identification(input_signal_t input) {
     critical_section_enter_blocking(&g_sim.lock);
     if (g_sim.phase != PHASE_ACQ_DONE || g_sim.acq.sample_count < 5) {
@@ -671,6 +702,9 @@ int analysis_start_identification(input_signal_t input) {
     return 1;
 }
 
+/**
+ * Start PID tuning for specified model and methods
+ */
 int analysis_start_tuning(model_type_t model, int methods_mask) {
     critical_section_enter_blocking(&g_sim.lock);
     if (!g_sim.ident.done) {
@@ -694,6 +728,9 @@ int analysis_start_tuning(model_type_t model, int methods_mask) {
     return 1;
 }
 
+/**
+ * Cache current PID parameters
+ */
 int analysis_cache_pid(void) {
     pid_params_t pid;
     if (!comm_get_pid(&pid)) return 0;
@@ -704,6 +741,9 @@ int analysis_cache_pid(void) {
     return 1;
 }
 
+/**
+ * Apply tuned PID parameters for specified method
+ */
 int analysis_apply_pid(tune_method_t method) {
     if (method < 0 || method >= TUNE_METHOD_COUNT) return 0;
     critical_section_enter_blocking(&g_sim.lock);
@@ -720,6 +760,9 @@ int analysis_apply_pid(tune_method_t method) {
     return 1;
 }
 
+/**
+ * Restore previously cached PID parameters
+ */
 int analysis_restore_pid(void) {
     critical_section_enter_blocking(&g_sim.lock);
     if (!g_sim.pid_old_valid) {

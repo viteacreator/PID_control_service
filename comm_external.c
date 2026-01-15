@@ -1,10 +1,11 @@
 #include "comm_external.h"
 
 // Set to 1 to enable dummy values for UI testing on Pico without hardware.
-#define COMM_USE_MOCK 0
+#define COMM_USE_MOCK 1
 
 #if COMM_USE_MOCK
 #include <math.h>
+#include <stdlib.h>
 #include "pico/stdlib.h"
 
 static float mock_phase = 0.0f;
