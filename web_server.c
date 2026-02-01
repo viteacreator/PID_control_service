@@ -408,6 +408,21 @@ static err_t http_sent(void *arg, struct tcp_pcb *tpcb, u16_t len) {
     return ERR_OK;
 }
 
+static err_t http_poll(void *arg, struct tcp_pcb *tpcb) {
+    http_response_t *r = (http_response_t *)arg;
+    if (!r || r->pcb != tpcb) {
+        return ERR_OK;
+    }
+    if (http_send_more(r)) {
+        tcp_output(tpcb);
+    }
+    if (r->offset >= r->header_len + r->body_len) {
+        tcp_close(tpcb);
+        r->active = 0;
+    }
+    return ERR_OK;
+}
+
 static void http_err(void *arg, err_t err) {
     (void)err;
     http_response_t *r = (http_response_t *)arg;
@@ -629,6 +644,7 @@ static err_t http_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t er
     tcp_arg(tpcb, &g_resp);
     tcp_sent(tpcb, http_sent);
     tcp_err(tpcb, http_err);
+    tcp_poll(tpcb, http_poll, 4);
 
     if (http_send_more(&g_resp)) {
         tcp_output(tpcb);

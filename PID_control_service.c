@@ -14,6 +14,7 @@
 // Set your Wi-Fi credentials here.
 #define WIFI_SSID     "WiFi"
 #define WIFI_PASSWORD "12345678"
+#define ANALYSIS_USE_CORE1 0
 
 /* Initialize hardware, connect to Wi-Fi, start services, then run the LED loop. */
 int main(void) {
@@ -39,17 +40,28 @@ int main(void) {
     LOGF("HTTP server started\n");
 
     analysis_worker_init();
-    analysis_worker_start();
+    if (ANALYSIS_USE_CORE1) {
+        analysis_worker_start();
+    }
 
     absolute_time_t next_blink = make_timeout_time_ms(200);
     bool led_state = false;
     while (true) {
-        int led_manual;
-        int blink_ms;
+        if (!ANALYSIS_USE_CORE1) {
+            analysis_worker_tick();
+        }
+        int led_manual = 0;
+        int blink_ms = 0;
+        process_phase_t phase;
         critical_section_enter_blocking(&g_sim.lock);
-        led_manual = g_sim.cfg.running ? 1 : 0;
-        blink_ms = g_sim.cfg.running ? 200 : 0;
+        phase = g_sim.phase;
         critical_section_exit(&g_sim.lock);
+
+        if (phase == PHASE_ACQ_RUNNING || phase == PHASE_IDENT_RUNNING || phase == PHASE_TUNE_RUNNING) {
+            blink_ms = 200;
+        } else if (phase == PHASE_ACQ_DONE || phase == PHASE_IDENT_DONE || phase == PHASE_TUNE_DONE) {
+            led_manual = 1;
+        }
 
         if (blink_ms > 0) {
             if (absolute_time_diff_us(get_absolute_time(), next_blink) <= 0) {

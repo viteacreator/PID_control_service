@@ -44,6 +44,8 @@ target_sources(PID_control_service PRIVATE
         mdns_manager.c
         comm_external.c
         analysis_worker.c
+        pid.c
+        plant.c
 )
 
 pico_set_program_name(PID_control_service "PID_control_service")

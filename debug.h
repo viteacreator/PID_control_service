@@ -6,7 +6,7 @@
 // #define DEBUG_LEVEL 4
 
 #ifndef DEBUG_LEVEL
-#define DEBUG_LEVEL 3
+#define DEBUG_LEVEL 4
 #endif
 
 #define LOGE(...) do { if (DEBUG_LEVEL >= 1) printf(__VA_ARGS__); } while (0)

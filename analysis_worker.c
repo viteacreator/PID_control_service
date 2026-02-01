@@ -6,8 +6,25 @@
 
 #include "analysis_worker.h"
 #include "comm_external.h"
+#include "debug.h"
 
 enum { ACQ_FAIL_MAX = 10 };
+
+// Static buffers to keep core1 stack usage low.
+static float g_u[MAX_SAMPLES];
+static float g_y[MAX_SAMPLES];
+static ident_state_t g_ident_snapshot;
+static float g_fopdt_buffer[MAX_SAMPLES];
+static float g_candidate[MAX_SAMPLES];
+static float g_delay_buffer[MAX_SAMPLES];
+static float g_step[TUNE_RESPONSE_LEN];
+static float g_resp[TUNE_RESPONSE_LEN];
+static float g_cost_response[TUNE_RESPONSE_LEN];
+static float g_response_ref[TUNE_RESPONSE_LEN];
+static float g_response_old[TUNE_RESPONSE_LEN];
+static float g_response_method[TUNE_METHOD_COUNT][TUNE_RESPONSE_LEN];
+static pid_params_t g_method_pid[TUNE_METHOD_COUNT];
+static int g_method_ready[TUNE_METHOD_COUNT];
 
 static float randf(float min, float max) {
     return min + (max - min) * ((float)rand() / (float)RAND_MAX);
@@ -146,10 +163,11 @@ static void simulate_fopdt(const float *u, int n, float gain, float tau, int del
                            float y0, float ts, float *yhat) {
     float y_prev = y0;
     float alpha = ts / fmaxf(tau, ts);
-    float buffer[MAX_SAMPLES] = {0};
+    float *buffer = g_fopdt_buffer;
     int buf_len = delay_samples + 1;
     if (buf_len < 1) buf_len = 1;
     if (buf_len > MAX_SAMPLES) buf_len = MAX_SAMPLES;
+    for (int i = 0; i < buf_len; i++) buffer[i] = 0.0f;
     int idx = 0;
 
     for (int k = 0; k < n; k++) {
@@ -203,15 +221,14 @@ static int fit_advanced(const float *u, const float *y, int n, float ts,
         float g = randf(k_min, k_max);
         float t = randf(tau_min, tau_max);
         int d = (int)randf(0.0f, (float)(max_delay + 1));
-        float candidate[MAX_SAMPLES] = {0};
-        simulate_fopdt(u, n, g, t, d, y[0], ts, candidate);
-        float c_mse = compute_mse(y, candidate, n);
+        simulate_fopdt(u, n, g, t, d, y[0], ts, g_candidate);
+        float c_mse = compute_mse(y, g_candidate, n);
         if (c_mse < best_mse) {
             best_mse = c_mse;
             best_gain = g;
             best_tau = t;
             best_delay = d;
-            for (int k = 0; k < n; k++) yhat[k] = candidate[k];
+            for (int k = 0; k < n; k++) yhat[k] = g_candidate[k];
         }
     }
 
@@ -270,25 +287,24 @@ static void simulate_closed_loop(model_type_t type, const ident_state_t *ident,
         fopdt_tau = ident->first_tau;
     }
     if (type == MODEL_SECOND) {
-        float response[TUNE_RESPONSE_LEN] = {0};
-        float step[TUNE_RESPONSE_LEN];
         float fopdt_delay = 0.0f;
-        for (int i = 0; i < TUNE_RESPONSE_LEN; i++) step[i] = 1.0f;
-        simulate_second_order(step, TUNE_RESPONSE_LEN,
+        for (int i = 0; i < TUNE_RESPONSE_LEN; i++) g_step[i] = 1.0f;
+        simulate_second_order(g_step, TUNE_RESPONSE_LEN,
                               ident->second_a1, ident->second_a2,
                               ident->second_b1, ident->second_b2,
-                              0.0f, 0.0f, response);
-        estimate_fopdt_from_response(response, TUNE_RESPONSE_LEN, ts,
+                              0.0f, 0.0f, g_resp);
+        estimate_fopdt_from_response(g_resp, TUNE_RESPONSE_LEN, ts,
                                      &fopdt_gain, &fopdt_tau, &fopdt_delay);
     }
 
     if (type == MODEL_ADVANCED) {
         delay_samples = (int)fmaxf(0.0f, ident->adv_delay_s / ts);
     }
-    float buffer[MAX_SAMPLES] = {0};
+    float *buffer = g_delay_buffer;
     int buf_len = delay_samples + 1;
     if (buf_len < 1) buf_len = 1;
     if (buf_len > MAX_SAMPLES) buf_len = MAX_SAMPLES;
+    for (int i = 0; i < buf_len; i++) buffer[i] = 0.0f;
     int idx = 0;
 
     for (int k = 0; k < TUNE_RESPONSE_LEN; k++) {
@@ -322,13 +338,12 @@ static void simulate_closed_loop(model_type_t type, const ident_state_t *ident,
 }
 
 static float pid_cost(model_type_t type, const ident_state_t *ident, const pid_params_t *pid, float ts) {
-    float response[TUNE_RESPONSE_LEN] = {0};
-    simulate_closed_loop(type, ident, pid, ts, response);
+    simulate_closed_loop(type, ident, pid, ts, g_cost_response);
     float cost = 0.0f;
     for (int i = 0; i < TUNE_RESPONSE_LEN; i++) {
-        float err = 1.0f - response[i];
+        float err = 1.0f - g_cost_response[i];
         cost += err * err;
-        if (response[i] > 1.1f) cost += (response[i] - 1.1f) * 10.0f;
+        if (g_cost_response[i] > 1.1f) cost += (g_cost_response[i] - 1.1f) * 10.0f;
     }
     return cost;
 }
@@ -379,6 +394,7 @@ void analysis_worker_init(void) {
 }
 
 static void core1_main(void) {
+    LOGI("core1 started\n");
     while (true) {
         analysis_worker_tick();
         sleep_ms(5);
@@ -390,6 +406,24 @@ void analysis_worker_start(void) {
 }
 
 void analysis_worker_tick(void) {
+    static int tick_heartbeat = 0;
+    static int acq_heartbeat = 0;
+    if (++tick_heartbeat >= 200) {
+        int running = 0;
+        int phase = 0;
+        int count = 0;
+        uint64_t next_us = 0;
+        critical_section_enter_blocking(&g_sim.lock);
+        running = g_sim.acq.running;
+        phase = g_sim.phase;
+        count = g_sim.acq.sample_count;
+        next_us = g_sim.acq.next_sample_us;
+        critical_section_exit(&g_sim.lock);
+        LOGI("core1 tick run=%d phase=%d count=%d next=%llu\n",
+             running, phase, count, (unsigned long long)next_us);
+        tick_heartbeat = 0;
+    }
+
     uint64_t now_us = time_us_64();
     int do_acq = 0;
     int do_ident = 0;
@@ -402,29 +436,37 @@ void analysis_worker_tick(void) {
     pid_params_t base_pid;
     pid_params_t pid_old_snapshot;
     int has_pid_old = 0;
-    ident_state_t ident_snapshot;
-    float u[MAX_SAMPLES];
-    float y[MAX_SAMPLES];
+    ident_state_t *ident_snapshot = &g_ident_snapshot;
 
     critical_section_enter_blocking(&g_sim.lock);
-    if (g_sim.acq.running && g_sim.phase == PHASE_ACQ_RUNNING && now_us >= g_sim.acq.next_sample_us) {
-        do_acq = 1;
-        period_ms = g_sim.acq.period_ms;
-        g_sim.acq.next_sample_us = now_us + (uint64_t)period_ms * 1000u;
+    if (g_sim.acq.running && g_sim.phase == PHASE_ACQ_RUNNING) {
+        if (++acq_heartbeat >= 200) {
+            LOGI("ACQ state phase=%d count=%d next=%llu now=%llu\n",
+                 (int)g_sim.phase,
+                 g_sim.acq.sample_count,
+                 (unsigned long long)g_sim.acq.next_sample_us,
+                 (unsigned long long)now_us);
+            acq_heartbeat = 0;
+        }
+        if (g_sim.acq.sample_count == 0 || now_us >= g_sim.acq.next_sample_us) {
+            do_acq = 1;
+            period_ms = g_sim.acq.period_ms;
+            g_sim.acq.next_sample_us = now_us + (uint64_t)period_ms * 1000u;
+        }
     }
     if (g_sim.ident.running && g_sim.phase == PHASE_IDENT_RUNNING) {
         do_ident = 1;
         n = g_sim.acq.sample_count;
         input = g_sim.ident.input;
         period_ms = g_sim.acq.period_ms;
-        ident_snapshot = g_sim.ident;
+        *ident_snapshot = g_sim.ident;
         for (int i = 0; i < n; i++) {
-            y[i] = g_sim.acq.y[i];
+            g_y[i] = g_sim.acq.y[i];
             switch (input) {
-                case INPUT_SIGNAL_MR: u[i] = g_sim.acq.mr[i]; break;
-                case INPUT_SIGNAL_U: u[i] = g_sim.acq.u[i]; break;
-                case INPUT_SIGNAL_U1: u[i] = g_sim.acq.u1[i]; break;
-                default: u[i] = g_sim.acq.r[i]; break;
+                case INPUT_SIGNAL_MR: g_u[i] = g_sim.acq.mr[i]; break;
+                case INPUT_SIGNAL_U: g_u[i] = g_sim.acq.u[i]; break;
+                case INPUT_SIGNAL_U1: g_u[i] = g_sim.acq.u1[i]; break;
+                default: g_u[i] = g_sim.acq.r[i]; break;
             }
         }
         g_sim.ident.running = 0;
@@ -437,7 +479,7 @@ void analysis_worker_tick(void) {
         for (int i = 0; i < TUNE_METHOD_COUNT; i++) {
             if (g_sim.tune.method_ready[i]) methods_mask |= (1 << i);
         }
-        ident_snapshot = g_sim.ident;
+        *ident_snapshot = g_sim.ident;
         has_pid_old = g_sim.pid_old_valid;
         pid_old_snapshot = g_sim.pid_old;
         base_pid = has_pid_old ? pid_old_snapshot : g_sim.cfg.pid;
@@ -446,6 +488,9 @@ void analysis_worker_tick(void) {
     critical_section_exit(&g_sim.lock);
 
     if (do_acq) {
+        LOGI("ACQ tick now=%llu next=%llu\n",
+             (unsigned long long)now_us,
+             (unsigned long long)(now_us + (uint64_t)period_ms * 1000u));
         comm_sample_t sample;
         if (comm_get_sample(&sample)) {
             critical_section_enter_blocking(&g_sim.lock);
@@ -460,6 +505,9 @@ void analysis_worker_tick(void) {
                 g_sim.acq.u1[idx] = sample.u1;
                 g_sim.acq.y[idx] = sample.y;
                 g_sim.acq.sample_count++;
+            }
+            if (g_sim.acq.sample_count == 1 || (g_sim.acq.sample_count % 10) == 0) {
+                LOGI("ACQ sample_count=%d\n", g_sim.acq.sample_count);
             }
             if (g_sim.acq.sample_count >= g_sim.acq.target_count) {
                 g_sim.acq.running = 0;
@@ -481,24 +529,24 @@ void analysis_worker_tick(void) {
     if (do_ident) {
         if (n >= 5) {
             float ts = period_ms / 1000.0f;
-            ident_snapshot.has_first = fit_first_order(u, y, n, ts,
-                &ident_snapshot.first_a, &ident_snapshot.first_b,
-                &ident_snapshot.first_gain, &ident_snapshot.first_tau,
-                &ident_snapshot.first_mse, ident_snapshot.yhat_first);
+            ident_snapshot->has_first = fit_first_order(g_u, g_y, n, ts,
+                &ident_snapshot->first_a, &ident_snapshot->first_b,
+                &ident_snapshot->first_gain, &ident_snapshot->first_tau,
+                &ident_snapshot->first_mse, ident_snapshot->yhat_first);
 
-            ident_snapshot.has_second = fit_second_order(u, y, n,
-                &ident_snapshot.second_a1, &ident_snapshot.second_a2,
-                &ident_snapshot.second_b1, &ident_snapshot.second_b2,
-                &ident_snapshot.second_gain, &ident_snapshot.second_mse,
-                ident_snapshot.yhat_second);
+            ident_snapshot->has_second = fit_second_order(g_u, g_y, n,
+                &ident_snapshot->second_a1, &ident_snapshot->second_a2,
+                &ident_snapshot->second_b1, &ident_snapshot->second_b2,
+                &ident_snapshot->second_gain, &ident_snapshot->second_mse,
+                ident_snapshot->yhat_second);
 
-            ident_snapshot.has_advanced = fit_advanced(u, y, n, ts,
-                &ident_snapshot.adv_gain, &ident_snapshot.adv_tau,
-                &ident_snapshot.adv_delay_s, &ident_snapshot.adv_mse,
-                ident_snapshot.yhat_adv);
+            ident_snapshot->has_advanced = fit_advanced(g_u, g_y, n, ts,
+                &ident_snapshot->adv_gain, &ident_snapshot->adv_tau,
+                &ident_snapshot->adv_delay_s, &ident_snapshot->adv_mse,
+                ident_snapshot->yhat_adv);
         }
         critical_section_enter_blocking(&g_sim.lock);
-        g_sim.ident = ident_snapshot;
+        g_sim.ident = *ident_snapshot;
         g_sim.ident.done = 1;
         g_sim.phase = PHASE_IDENT_DONE;
         critical_section_exit(&g_sim.lock);
@@ -508,32 +556,24 @@ void analysis_worker_tick(void) {
         float ts = period_ms / 1000.0f;
         float gain = 1.0f, tau = ts, delay = 0.0f;
 
-        if (model == MODEL_FIRST && ident_snapshot.has_first) {
-            gain = ident_snapshot.first_gain;
-            tau = ident_snapshot.first_tau;
-        } else if (model == MODEL_ADVANCED && ident_snapshot.has_advanced) {
-            gain = ident_snapshot.adv_gain;
-            tau = ident_snapshot.adv_tau;
-            delay = ident_snapshot.adv_delay_s;
-        } else if (model == MODEL_SECOND && ident_snapshot.has_second) {
-            float step[TUNE_RESPONSE_LEN];
-            float resp[TUNE_RESPONSE_LEN];
-            for (int i = 0; i < TUNE_RESPONSE_LEN; i++) step[i] = 1.0f;
-            simulate_second_order(step, TUNE_RESPONSE_LEN,
-                                  ident_snapshot.second_a1, ident_snapshot.second_a2,
-                                  ident_snapshot.second_b1, ident_snapshot.second_b2,
-                                  0.0f, 0.0f, resp);
-            estimate_fopdt_from_response(resp, TUNE_RESPONSE_LEN, ts, &gain, &tau, &delay);
+        if (model == MODEL_FIRST && ident_snapshot->has_first) {
+            gain = ident_snapshot->first_gain;
+            tau = ident_snapshot->first_tau;
+        } else if (model == MODEL_ADVANCED && ident_snapshot->has_advanced) {
+            gain = ident_snapshot->adv_gain;
+            tau = ident_snapshot->adv_tau;
+            delay = ident_snapshot->adv_delay_s;
+        } else if (model == MODEL_SECOND && ident_snapshot->has_second) {
+            for (int i = 0; i < TUNE_RESPONSE_LEN; i++) g_step[i] = 1.0f;
+            simulate_second_order(g_step, TUNE_RESPONSE_LEN,
+                                  ident_snapshot->second_a1, ident_snapshot->second_a2,
+                                  ident_snapshot->second_b1, ident_snapshot->second_b2,
+                                  0.0f, 0.0f, g_resp);
+            estimate_fopdt_from_response(g_resp, TUNE_RESPONSE_LEN, ts, &gain, &tau, &delay);
         }
-
-        float response_ref[TUNE_RESPONSE_LEN];
-        float response_old[TUNE_RESPONSE_LEN];
-        float response_method[TUNE_METHOD_COUNT][TUNE_RESPONSE_LEN];
-        pid_params_t method_pid[TUNE_METHOD_COUNT];
-        int method_ready[TUNE_METHOD_COUNT] = {0};
-
-        for (int i = 0; i < TUNE_RESPONSE_LEN; i++) response_ref[i] = 1.0f;
-        simulate_closed_loop(model, &ident_snapshot, &base_pid, ts, response_old);
+        for (int i = 0; i < TUNE_METHOD_COUNT; i++) g_method_ready[i] = 0;
+        for (int i = 0; i < TUNE_RESPONSE_LEN; i++) g_response_ref[i] = 1.0f;
+        simulate_closed_loop(model, ident_snapshot, &base_pid, ts, g_response_old);
 
         for (int m = 0; m < TUNE_METHOD_COUNT; m++) {
             if (!(methods_mask & (1 << m))) continue;
@@ -545,25 +585,25 @@ void analysis_worker_tick(void) {
             } else {
                 pid_params_t seed = base_pid;
                 tune_sm(gain, tau, delay, ts, &seed);
-                tune_heuristic(model, &ident_snapshot, &seed, ts, &pid);
+                tune_heuristic(model, ident_snapshot, &seed, ts, &pid);
             }
-            method_pid[m] = pid;
-            method_ready[m] = 1;
-            simulate_closed_loop(model, &ident_snapshot, &pid, ts, response_method[m]);
+            g_method_pid[m] = pid;
+            g_method_ready[m] = 1;
+            simulate_closed_loop(model, ident_snapshot, &pid, ts, g_response_method[m]);
         }
 
         critical_section_enter_blocking(&g_sim.lock);
         g_sim.tune.model = model;
         for (int i = 0; i < TUNE_METHOD_COUNT; i++) {
-            g_sim.tune.method_ready[i] = method_ready[i];
-            g_sim.tune.method_pid[i] = method_pid[i];
+            g_sim.tune.method_ready[i] = g_method_ready[i];
+            g_sim.tune.method_pid[i] = g_method_pid[i];
             for (int k = 0; k < TUNE_RESPONSE_LEN; k++) {
-                g_sim.tune.response_method[i][k] = response_method[i][k];
+                g_sim.tune.response_method[i][k] = g_response_method[i][k];
             }
         }
         for (int i = 0; i < TUNE_RESPONSE_LEN; i++) {
-            g_sim.tune.response_ref[i] = response_ref[i];
-            g_sim.tune.response_old[i] = response_old[i];
+            g_sim.tune.response_ref[i] = g_response_ref[i];
+            g_sim.tune.response_old[i] = g_response_old[i];
         }
         g_sim.tune.done = 1;
         g_sim.phase = PHASE_TUNE_DONE;
@@ -581,7 +621,7 @@ int analysis_start_acquisition(int target_count, int period_ms) {
     g_sim.acq.target_count = target_count;
     g_sim.acq.sample_count = 0;
     g_sim.acq.period_ms = period_ms;
-    g_sim.acq.next_sample_us = time_us_64();
+    g_sim.acq.next_sample_us = 0;
     g_sim.acq.fail_count = 0;
     g_sim.error = ERR_NONE;
     g_sim.ident.running = 0;
@@ -590,6 +630,12 @@ int analysis_start_acquisition(int target_count, int period_ms) {
     g_sim.tune.done = 0;
     g_sim.phase = PHASE_ACQ_RUNNING;
     critical_section_exit(&g_sim.lock);
+    LOGI("ACQ start count=%d period=%d run=%d phase=%d next=%llu\n",
+         target_count,
+         period_ms,
+         g_sim.acq.running,
+         (int)g_sim.phase,
+         (unsigned long long)g_sim.acq.next_sample_us);
     return 1;
 }
 
