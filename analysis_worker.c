@@ -348,12 +348,13 @@ static float pid_cost(model_type_t type, const ident_state_t *ident, const pid_p
     return cost;
 }
 
-static void tune_zn(float gain, float tau, float delay, float ts, pid_params_t *out) {
+static void tune_simc(float gain, float tau, float delay, float ts, pid_params_t *out) {
     if (fabsf(gain) < 1e-6f) gain = 1.0f;
     float d = fmaxf(delay, ts);
-    float kp = 1.2f * tau / (gain * d);
-    float ti = 2.0f * d;
-    float td = 0.5f * d;
+    float lambda = fmaxf(2.0f * d, 0.5f * tau);
+    float kp = tau / (gain * (lambda + d));
+    float ti = tau + d / 2.0f;
+    float td = (tau * d) / (2.0f * tau + d);
     out->kp = kp;
     out->ki = kp / ti;
     out->kd = kp * td;
@@ -579,7 +580,7 @@ void analysis_worker_tick(void) {
             if (!(methods_mask & (1 << m))) continue;
             pid_params_t pid = base_pid;
             if (m == TUNE_METHOD_ZN) {
-                tune_zn(gain, tau, delay, ts, &pid);
+                tune_simc(gain, tau, delay, ts, &pid);
             } else if (m == TUNE_METHOD_SM) {
                 tune_sm(gain, tau, delay, ts, &pid);
             } else {

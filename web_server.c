@@ -309,7 +309,7 @@ static void build_tune_json(char *out, size_t out_len) {
     int first = 1;
     for (int i = 0; i < TUNE_METHOD_COUNT; i++) {
         if (!snap.tune.method_ready[i]) continue;
-        const char *name = (i == TUNE_METHOD_ZN) ? "zn" : (i == TUNE_METHOD_SM) ? "sm" : "opt";
+        const char *name = (i == TUNE_METHOD_ZN) ? "simc" : (i == TUNE_METHOD_SM) ? "sm" : "opt";
         json_append(out, out_len, &off,
             "%s\"%s\":{\"kp\":%.4f,\"ki\":%.4f,\"kd\":%.4f}",
             first ? "" : ",",
@@ -333,7 +333,7 @@ static void build_tune_json(char *out, size_t out_len) {
     json_append(out, out_len, &off, "]");
     for (int m = 0; m < TUNE_METHOD_COUNT; m++) {
         if (!snap.tune.method_ready[m]) continue;
-        const char *name = (m == TUNE_METHOD_ZN) ? "zn" : (m == TUNE_METHOD_SM) ? "sm" : "opt";
+        const char *name = (m == TUNE_METHOD_ZN) ? "simc" : (m == TUNE_METHOD_SM) ? "sm" : "opt";
         json_append(out, out_len, &off, ",\"%s\":[", name);
         for (int i = 0; i < TUNE_RESPONSE_LEN; i++) {
             json_append(out, out_len, &off, "%s%.3f", (i ? "," : ""), snap.tune.response_method[m][i]);
@@ -593,7 +593,7 @@ static err_t http_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t er
             else if (strcmp(model, "advanced") == 0) sel = MODEL_ADVANCED;
         }
         if (get_query_string(path, "methods", methods, sizeof(methods))) {
-            if (strstr(methods, "zn")) mask |= (1 << TUNE_METHOD_ZN);
+            if (strstr(methods, "simc") || strstr(methods, "zn")) mask |= (1 << TUNE_METHOD_ZN);
             if (strstr(methods, "sm")) mask |= (1 << TUNE_METHOD_SM);
             if (strstr(methods, "opt")) mask |= (1 << TUNE_METHOD_OPT);
         }
@@ -613,7 +613,8 @@ static err_t http_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t er
         tune_method_t sel = TUNE_METHOD_ZN;
         int ok = 0;
         if (get_query_string(path, "method", method, sizeof(method))) {
-            if (strcmp(method, "sm") == 0) sel = TUNE_METHOD_SM;
+            if (strcmp(method, "simc") == 0 || strcmp(method, "zn") == 0) sel = TUNE_METHOD_ZN;
+            else if (strcmp(method, "sm") == 0) sel = TUNE_METHOD_SM;
             else if (strcmp(method, "opt") == 0) sel = TUNE_METHOD_OPT;
         }
         ok = analysis_apply_pid(sel);

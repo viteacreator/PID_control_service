@@ -247,9 +247,13 @@ static const char UI_PAGE[] = R"HTML(
         <div class="section-title">Plot visibility</div>
         <div class="controls">
           <label><input type="checkbox" id="show_id_measured" checked> measured y(t)</label>
+          <input type="color" id="color_id_measured" value="#222222">
           <label><input type="checkbox" id="show_id_first" checked> first order</label>
+          <input type="color" id="color_id_first" value="#3a6ea5">
           <label><input type="checkbox" id="show_id_second" checked> second order</label>
+          <input type="color" id="color_id_second" value="#6abf4b">
           <label><input type="checkbox" id="show_id_advanced" checked> advanced</label>
+          <input type="color" id="color_id_advanced" value="#b00000">
         </div>
         <div class="summary-box" id="id_summary">Run identification to see model summaries.</div>
         <div class="status-line">Status: <span id="id_status">IDLE</span></div>
@@ -276,7 +280,7 @@ static const char UI_PAGE[] = R"HTML(
           </label>
         </div>
         <div class="controls">
-          <label><input type="checkbox" id="method_zn" checked> Ziegler-Nichols</label>
+          <label><input type="checkbox" id="method_simc" checked> SIMC (lambda)</label>
           <label><input type="checkbox" id="method_imc" checked> Stability margin</label>
           <label><input type="checkbox" id="method_opt" checked> Heuristic search</label>
         </div>
@@ -291,6 +295,15 @@ static const char UI_PAGE[] = R"HTML(
           <button id="btn_restore_pid">Restore previous PID</button>
         </div>
         <div class="status-line">Baseline PID: <span id="tuning_baseline">none</span></div>
+        <div class="section-title">Plot visibility</div>
+        <div class="controls">
+          <label><input type="checkbox" id="show_tune_ref" checked> reference</label>
+          <input type="color" id="color_tune_ref" value="#777777">
+          <label><input type="checkbox" id="show_tune_old" checked> baseline</label>
+          <input type="color" id="color_tune_old" value="#b00000">
+          <label><input type="checkbox" id="show_tune_sel" checked> selected PID</label>
+          <input type="color" id="color_tune_sel" value="#6abf4b">
+        </div>
         <table class="table">
           <thead>
             <tr>
@@ -333,11 +346,15 @@ static const char UI_PAGE[] = R"HTML(
       }
 
       function updateColorSwatches() {
-        q('color_r').style.background = q('color_r').value;
-        q('color_mr').style.background = q('color_mr').value;
-        q('color_u').style.background = q('color_u').value;
-        q('color_u1').style.background = q('color_u1').value;
-        q('color_y').style.background = q('color_y').value;
+        var ids = [
+          'color_r', 'color_mr', 'color_u', 'color_u1', 'color_y',
+          'color_id_measured', 'color_id_first', 'color_id_second', 'color_id_advanced',
+          'color_tune_ref', 'color_tune_old', 'color_tune_sel'
+        ];
+        ids.forEach(function (id) {
+          var el = q(id);
+          if (el) el.style.background = el.value;
+        });
       }
 
       function setBaselineLabel(labelId, pid) {
@@ -451,7 +468,7 @@ static const char UI_PAGE[] = R"HTML(
       function startTuning() {
         var model = q('tuning_model_select').value;
         var methods = [];
-        if (q('method_zn').checked) methods.push('zn');
+        if (q('method_simc').checked) methods.push('simc');
         if (q('method_imc').checked) methods.push('sm');
         if (q('method_opt').checked) methods.push('opt');
         var url = '/api/tune/start?model=' + encodeURIComponent(model) +
@@ -529,20 +546,37 @@ static const char UI_PAGE[] = R"HTML(
       }
 
       function methodLabel(key) {
-        if (key === 'zn') return 'Ziegler-Nichols';
+        if (key === 'simc') return 'SIMC (lambda)';
         if (key === 'sm') return 'Stability margin';
         if (key === 'opt') return 'Heuristic search';
         return key;
       }
 
+      function resizeCanvas(canvas) {
+        var dpr = window.devicePixelRatio || 1;
+        var rect = canvas.getBoundingClientRect();
+        var cssW = Math.max(1, Math.floor(rect.width));
+        var cssH = Math.max(1, Math.floor(rect.height));
+        var pxW = Math.floor(cssW * dpr);
+        var pxH = Math.floor(cssH * dpr);
+        if (canvas.width !== pxW || canvas.height !== pxH) {
+          canvas.width = pxW;
+          canvas.height = pxH;
+        }
+        var ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        return { width: cssW, height: cssH, ctx: ctx };
+      }
+
       function drawPlot(canvas, series, yLabel) {
         if (!canvas) return;
-        var ctx = canvas.getContext('2d');
+        var size = resizeCanvas(canvas);
+        var ctx = size.ctx;
         var padL = 36, padR = 8, padT = 8, padB = 22;
-        var w = canvas.width - padL - padR;
-        var h = canvas.height - padT - padB;
+        var w = size.width - padL - padR;
+        var h = size.height - padT - padB;
         var inset = 0.10 * h;
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.clearRect(0, 0, size.width, size.height);
         ctx.strokeStyle = '#222';
         ctx.strokeRect(padL, padT, w, h);
 
@@ -595,15 +629,17 @@ static const char UI_PAGE[] = R"HTML(
 
       function drawIdent() {
         var series = [];
-        if (q('show_id_measured').checked) series.push({ data: acqData.y || [], color: '#222' });
+        if (q('show_id_measured').checked) {
+          series.push({ data: acqData.y || [], color: q('color_id_measured').value });
+        }
         if (q('show_id_first').checked && identData && identData.first) {
-          series.push({ data: identData.first.yhat || [], color: '#3a6ea5' });
+          series.push({ data: identData.first.yhat || [], color: q('color_id_first').value });
         }
         if (q('show_id_second').checked && identData && identData.second) {
-          series.push({ data: identData.second.yhat || [], color: '#6abf4b' });
+          series.push({ data: identData.second.yhat || [], color: q('color_id_second').value });
         }
         if (q('show_id_advanced').checked && identData && identData.advanced) {
-          series.push({ data: identData.advanced.yhat || [], color: '#b00000' });
+          series.push({ data: identData.advanced.yhat || [], color: q('color_id_advanced').value });
         }
         drawPlot(q('id_plot'), series, 'y(t)');
       }
@@ -611,12 +647,15 @@ static const char UI_PAGE[] = R"HTML(
       function drawTuning() {
         if (!tuneData || !tuneData.response) return;
         var method = q('tuning_method_select').value;
-        var series = [
-          { data: tuneData.response.ref || [], color: '#777' },
-          { data: tuneData.response.old || [], color: '#b00000' }
-        ];
-        if (method && tuneData.response[method]) {
-          series.push({ data: tuneData.response[method], color: '#6abf4b' });
+        var series = [];
+        if (q('show_tune_ref').checked) {
+          series.push({ data: tuneData.response.ref || [], color: q('color_tune_ref').value });
+        }
+        if (q('show_tune_old').checked) {
+          series.push({ data: tuneData.response.old || [], color: q('color_tune_old').value });
+        }
+        if (q('show_tune_sel').checked && method && tuneData.response[method]) {
+          series.push({ data: tuneData.response[method], color: q('color_tune_sel').value });
         }
         drawPlot(q('tuning_plot'), series, 'y(t)');
       }
@@ -665,8 +704,18 @@ static const char UI_PAGE[] = R"HTML(
       q('show_id_first').addEventListener('change', drawIdent);
       q('show_id_second').addEventListener('change', drawIdent);
       q('show_id_advanced').addEventListener('change', drawIdent);
+      q('color_id_measured').addEventListener('change', function () { updateColorSwatches(); drawIdent(); });
+      q('color_id_first').addEventListener('change', function () { updateColorSwatches(); drawIdent(); });
+      q('color_id_second').addEventListener('change', function () { updateColorSwatches(); drawIdent(); });
+      q('color_id_advanced').addEventListener('change', function () { updateColorSwatches(); drawIdent(); });
 
       q('tuning_method_select').addEventListener('change', drawTuning);
+      q('show_tune_ref').addEventListener('change', drawTuning);
+      q('show_tune_old').addEventListener('change', drawTuning);
+      q('show_tune_sel').addEventListener('change', drawTuning);
+      q('color_tune_ref').addEventListener('change', function () { updateColorSwatches(); drawTuning(); });
+      q('color_tune_old').addEventListener('change', function () { updateColorSwatches(); drawTuning(); });
+      q('color_tune_sel').addEventListener('change', function () { updateColorSwatches(); drawTuning(); });
 
       updateColorSwatches();
       readConfig();
