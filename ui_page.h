@@ -168,7 +168,7 @@ static const char UI_PAGE[] = R"HTML(
         <div class="section-title">Configuration read/write</div>
         <div class="controls">
           <label>Operator r(t)
-            <input id="cfg_ref" type="number" value="0">
+            <input id="cfg_ref" type="number" value="200">
           </label>
           <label>Master m_r(t)
             <input id="cfg_master" type="number" value="0">
@@ -179,10 +179,10 @@ static const char UI_PAGE[] = R"HTML(
           <label><input id="cfg_sw2" type="checkbox"> SW2 feedback enable</label>
         </div>
         <div class="controls">
-          <label>Kp <input id="cfg_kp" type="number" value="0.8"></label>
-          <label>Ki <input id="cfg_ki" type="number" value="0.2"></label>
-          <label>Kd <input id="cfg_kd" type="number" value="0.05"></label>
-          <label>dT (ms) <input id="cfg_dt" type="number" class="field-small" value="100"></label>
+          <label>Kp <input id="cfg_kp" type="number" value="2.0"></label>
+          <label>Ki <input id="cfg_ki" type="number" value="0.5"></label>
+          <label>Kd <input id="cfg_kd" type="number" value="0.1"></label>
+          <label>dT (ms) <input id="cfg_dt" type="number" class="field-small" value="10"></label>
         </div>
         <div class="controls">
           <label>Act min <input id="cfg_act_min" type="number" class="field-small" value="-100"></label>

@@ -278,7 +278,6 @@ static void simulate_closed_loop(model_type_t type, const ident_state_t *ident,
     float prev_error = 0.0f;
     float y1 = 0.0f, y2 = 0.0f;
     float u1 = 0.0f, u2 = 0.0f;
-
     int delay_samples = 0;
     float fopdt_gain = ident->adv_gain;
     float fopdt_tau = ident->adv_tau;
@@ -287,13 +286,15 @@ static void simulate_closed_loop(model_type_t type, const ident_state_t *ident,
         fopdt_tau = ident->first_tau;
     }
     if (type == MODEL_SECOND) {
+        float response[TUNE_RESPONSE_LEN] = {0};
+        float step[TUNE_RESPONSE_LEN];
         float fopdt_delay = 0.0f;
-        for (int i = 0; i < TUNE_RESPONSE_LEN; i++) g_step[i] = 1.0f;
-        simulate_second_order(g_step, TUNE_RESPONSE_LEN,
+        for (int i = 0; i < TUNE_RESPONSE_LEN; i++) step[i] = 1.0f;
+        simulate_second_order(step, TUNE_RESPONSE_LEN,
                               ident->second_a1, ident->second_a2,
                               ident->second_b1, ident->second_b2,
-                              0.0f, 0.0f, g_resp);
-        estimate_fopdt_from_response(g_resp, TUNE_RESPONSE_LEN, ts,
+                              0.0f, 0.0f, response);
+        estimate_fopdt_from_response(response, TUNE_RESPONSE_LEN, ts,
                                      &fopdt_gain, &fopdt_tau, &fopdt_delay);
     }
 
@@ -565,8 +566,9 @@ void analysis_worker_tick(void) {
             tau = ident_snapshot->adv_tau;
             delay = ident_snapshot->adv_delay_s;
         } else if (model == MODEL_SECOND && ident_snapshot->has_second) {
-            for (int i = 0; i < TUNE_RESPONSE_LEN; i++) g_step[i] = 1.0f;
-            simulate_second_order(g_step, TUNE_RESPONSE_LEN,
+            float step[TUNE_RESPONSE_LEN];
+            for (int i = 0; i < TUNE_RESPONSE_LEN; i++) step[i] = 1.0f;
+            simulate_second_order(step, TUNE_RESPONSE_LEN,
                                   ident_snapshot->second_a1, ident_snapshot->second_a2,
                                   ident_snapshot->second_b1, ident_snapshot->second_b2,
                                   0.0f, 0.0f, g_resp);
